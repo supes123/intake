@@ -342,6 +342,16 @@ details.help p{font-size:14px}
       <button class="btn" id="targetsSave" type="button" style="margin-top:12px">Save targets</button>
     </div>
     <div class="panel">
+      <div class="panel-h"><h2>Samsung Health</h2><span class="pill none" id="shPill">off</span></div>
+      <div style="display:grid;gap:10px">
+        <p class="hint" style="margin:0">Copies each day's food and exercise into Samsung Health (via Android's Health Connect) whenever you save, edit or remove an entry. Needs the small <b>Intake Bridge</b> app installed once — Android only.</p>
+        <a class="btn" id="shDownload" href="intake-bridge.apk" download style="text-decoration:none">1 · Download Intake Bridge</a>
+        <label class="f" style="display:flex;align-items:center;gap:10px;color:var(--ink)"><input type="checkbox" id="shOn" style="width:22px;height:22px;min-height:0"> <span>2 · Send to Samsung Health when I save</span></label>
+        <button class="btn" id="shAll" type="button">3 · Send the last 30 days now</button>
+        <p class="hint" style="margin:0">In Samsung Health: Settings → Health Connect → allow it to read <i>Nutrition</i> and <i>Exercise</i>. A short flash and a "synced" message after saving is the bridge at work.</p>
+      </div>
+    </div>
+    <div class="panel">
       <div class="panel-h"><h2>Data</h2></div>
       <dl class="kv" id="dataInfo"></dl>
       <p class="hint" style="margin:8px 0 0">App version <b id="appVersion"></b></p>
@@ -619,7 +629,7 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-edit]");if
   showView("log");fillLogDates();if([...$("#logDate").options].some(o=>o.value===date))$("#logDate").value=date;
   renderPreview();$("#previewPanel").hidden=false;$("#previewTitle").textContent="Editing "+(m.name||"meal")+" · "+nice(date);$("#previewSub").textContent="change numbers, or say what to change";$("#saveBtn").textContent="Save changes";
   setTimeout(()=>$("#previewPanel").scrollIntoView({behavior:"smooth",block:"start"}),50);});
-document.addEventListener("click",e=>{const b=e.target.closest("[data-del]");if(!b)return;const [date,id]=b.dataset.del.split("|");const d=S.days[date];if(!d)return;if(!confirm("Remove this meal?"))return;d.meals=d.meals.filter(m=>m.id!==id);d.deleted=[...(d.deleted||[]),id];dirtyThenSync();});
+document.addEventListener("click",e=>{const b=e.target.closest("[data-del]");if(!b)return;const [date,id]=b.dataset.del.split("|");const d=S.days[date];if(!d)return;if(!confirm("Remove this meal?"))return;d.meals=d.meals.filter(m=>m.id!==id);d.deleted=[...(d.deleted||[]),id];dirtyThenSync();shSend([date]);});
 
 /* ============ weight ============ */
 $("#weightSave").addEventListener("click",()=>{const v=parseFloat($("#weightIn").value);if(!v||v<30||v>250)return alert("Enter a weight in kg.");S.weights[viewDate]=Math.round(v*10)/10;$("#weightIn").value="";dirtyThenSync();});
@@ -762,7 +772,8 @@ $("#saveBtn").addEventListener("click",()=>{
     pending.meals.slice(1).forEach(x=>d.meals.push({...x,id:uid(),loggedAt:now,source:"app"}));}
   else pending.meals.forEach(m=>d.meals.push({...m,id:uid(),loggedAt:now,source:"app"}));
   if(pending.note){d.notes=pending.note;d.notesAt=now;}
-  viewDate=pending.date;resetPreviewChrome();pending=null;photos=[];renderThumbs();$("#amendText").value="";notice("#amendNotice","");$("#previewPanel").hidden=true;$("#logText").value="";dirtyThenSync();showView("today");
+  const shDate=pending.date;viewDate=pending.date;resetPreviewChrome();pending=null;photos=[];renderThumbs();$("#amendText").value="";notice("#amendNotice","");$("#previewPanel").hidden=true;$("#logText").value="";dirtyThenSync();showView("today");
+  shSend([shDate]);
 });
 
 /* ============ settings ============ */
@@ -869,9 +880,22 @@ $("#pushDisable").addEventListener("click",async()=>{try{if(pushSub)await pushSu
 if(new URLSearchParams(location.search).get("log")==="1"){history.replaceState({},"",location.pathname);setTimeout(()=>showView("log"),0);}
 navigator.serviceWorker&&navigator.serviceWorker.addEventListener("message",e=>{if(e.data&&e.data.type==="open-log")showView("log");});
 
-const APP_VERSION="2026-10-05b";
+const APP_VERSION="2026-12-10";
+/* ============ Samsung Health bridge ============ */
+const BRIDGE_PKG="uk.co.destra.intakebridge";
+function isAndroid(){return /Android/i.test(navigator.userAgent);}
+function shDayPayload(date){const d=S.days[date]||{meals:[]};
+  return {date,meals:(d.meals||[]).map(m=>{const items=(m.items&&m.items.length)?m.items:[{name:m.desc||m.name||"Meal",qty:"",kcal:m.kcal,protein:m.protein,carbs:m.carbs,fat:m.fat,satfat:m.satfat,fibre:m.fibre,sugar:m.sugar,sodium:m.sodium}];
+    return {type:isEx(m)?"exercise":"food",name:m.name||"",items:items.map(it=>({name:it.name,qty:it.qty||"",kcal:+it.kcal||0,protein:+it.protein||0,carbs:+it.carbs||0,fat:+it.fat||0,satfat:+it.satfat||0,fibre:+it.fibre||0,sugar:+it.sugar||0,sodium:+it.sodium||0,minutes:+it.minutes||0}))};})};}
+function b64url(str){const bytes=new TextEncoder().encode(str);let bin="";for(const b of bytes)bin+=String.fromCharCode(b);return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+function shSend(dates,force){if(!(force||cfg.shealth)||!isAndroid())return;const uniq=[...new Set(dates)].filter(Boolean);if(!uniq.length)return;
+  const payload=b64url(JSON.stringify({v:1,days:uniq.map(shDayPayload)}));
+  location.href=`intent://sync#Intent;scheme=intakeledger;package=${BRIDGE_PKG};S.payload=${payload};end`;}
+function shRender(){const on=!!cfg.shealth;$("#shOn").checked=on;const p=$("#shPill");p.className="pill"+(on?"":" none");p.textContent=on?"on":(isAndroid()?"off":"Android only");$("#shAll").disabled=!isAndroid();}
+$("#shOn").addEventListener("change",e=>{cfg.shealth=e.target.checked;ls.set("intake.cfg",cfg);shRender();if(cfg.shealth)shSend([today()],true);});
+$("#shAll").addEventListener("click",()=>{const ds=[];for(let i=0;i<30;i++){const d=new Date();d.setDate(d.getDate()-i);const k=iso(d);if(S.days[k]&&S.days[k].meals.length)ds.push(k);}if(!ds.length)return alert("Nothing logged in the last 30 days.");shSend(ds,true);});
 /* ============ boot ============ */
-render(); fillLogDates(); try{$("#appVersion").textContent=APP_VERSION;}catch{}
+render(); fillLogDates(); try{$("#appVersion").textContent=APP_VERSION;shRender();}catch{}
 if(tok)setSync("","Connected");
 handleRedirect().then(()=>{if(tok&&!location.search)sync(false);});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&tok)sync(false);});
